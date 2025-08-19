@@ -11,9 +11,12 @@ import javax.swing.Timer;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.MalformedURLException;
@@ -26,6 +29,7 @@ import java.time.format.DateTimeFormatter;
 public class Main {
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss");
 
+    private static final String            JAR_FILE_URL       = "https://github.com/HanSolo/avdexample/raw/main/resources/avdlogger-1.0-all.jar";
     private static final String            JAR_FILENAME       = "avdlogger-1.0-all.jar";
     private static final String            DYNAMIC_CLASS_NAME = "eu.hansolo.avdlogger.LogService";
 
@@ -34,6 +38,7 @@ public class Main {
     private              JButton           loadButton;
     private              JButton           invokeButton;
     private              JPanel            pane;
+    private              JFrame            frame;
     private              Class<?>          dynamicClass;
     private              Method            infoLogMethod;
     private              Timer             timer;
@@ -44,12 +49,6 @@ public class Main {
 
         registerListeners();
 
-        JFrame  frame = new JFrame("AVD Example");
-        frame.setLayout(new BorderLayout());
-        frame.add(pane, BorderLayout.CENTER);
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setSize(290, 180);
-        frame.setLocationRelativeTo(null);
         frame.setVisible(true);
 
         this.timer.start();
@@ -63,7 +62,7 @@ public class Main {
         this.timeLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         this.loadButton = new JButton("Load JAR");
-        this.loadButton.setEnabled(new File(getDependencyPath()).exists());
+        this.loadButton.setEnabled(false);
 
         this.invokeButton = new JButton("Invoke Method");
         this.invokeButton.setEnabled(false);
@@ -90,11 +89,55 @@ public class Main {
         this.pane.add(vBox, BorderLayout.CENTER);
 
         this.timer = new Timer(1000, evt -> timeLabel.setText(FORMATTER.format(LocalDateTime.now())));
+
+        this.frame = new JFrame("AVD Example");
+        frame.setLayout(new BorderLayout());
+        frame.add(pane, BorderLayout.CENTER);
+        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.setSize(290, 180);
+        frame.setLocationRelativeTo(null);
+
+        fetchJarIfNeeded();
     }
 
     private void registerListeners() {
-        loadButton.addActionListener(evt -> this.addDependency());
-        invokeButton.addActionListener(evt -> this.callMethodFromVulnerableDependency("Log Message from AVD Example at " + FORMATTER.format(LocalDateTime.now())));
+        this.loadButton.addActionListener(evt -> this.addDependency());
+
+        this.invokeButton.addActionListener(evt -> this.callMethodFromVulnerableDependency("Log Message from AVD Example at " + FORMATTER.format(LocalDateTime.now())));
+
+        this.frame.addWindowListener(new WindowAdapter() {
+            @Override public void windowClosing(WindowEvent evt) {
+                try {
+                    new File(getDependencyPath()).delete();
+                } catch (Exception e) {}
+                evt.getWindow().dispose();
+            }
+        });
+    }
+
+    private void fetchJarIfNeeded() {
+        final String  dependencyPath = getDependencyPath();
+        final boolean jarFileExists  = new File(dependencyPath).exists();
+        if (jarFileExists) {
+            this.loadButton.setEnabled(true);
+        } else {
+            try (BufferedInputStream in = new BufferedInputStream(new URL(JAR_FILE_URL).openStream()); FileOutputStream fileOutputStream = new FileOutputStream(dependencyPath)) {
+                byte dataBuffer[] = new byte[1024];
+                int  bytesRead;
+                while ((bytesRead = in.read(dataBuffer, 0, 1024)) != -1) {
+                    fileOutputStream.write(dataBuffer, 0, bytesRead);
+                }
+                this.loadButton.setEnabled(true);
+            } catch (IOException e) {
+                System.out.println(e.getMessage());
+            }
+        }
+    }
+
+    private String getDependencyPath() {
+        final String localPath = new File(Main.class.getProtectionDomain().getCodeSource().getLocation().getPath()).getParent();
+        System.out.println("Dependency path: " + localPath + File.separator + JAR_FILENAME);
+        return localPath + File.separator + JAR_FILENAME;
     }
 
     private synchronized void addDependency() {
@@ -115,12 +158,6 @@ public class Main {
             System.err.println("An error occurred: " + e.getMessage());
             e.printStackTrace();
         }
-    }
-
-    private String getDependencyPath() {
-        final String localPath = new File(Main.class.getProtectionDomain().getCodeSource().getLocation().getPath()).getParent();
-        System.out.println("Dependency path: " + localPath + File.separator + JAR_FILENAME);
-        return localPath + File.separator + JAR_FILENAME;
     }
 
     private void callMethodFromVulnerableDependency(final String message) {
